@@ -1,0 +1,42 @@
+name: Sync Fazmo27 to fomo27
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Fazmo27
+        uses: actions/checkout@v4
+        with:
+          path: fazmo27
+
+      - name: Checkout fomo27
+        uses: actions/checkout@v4
+        with:
+          repository: abgcomp123-a11y/fomo27
+          token: ${{ secrets.FOMO27_SYNC_TOKEN }}
+          path: fomo27
+
+      - name: Mirror files (keep target workflows)
+        run: |
+          rsync -a --delete \
+            --exclude='.git' \
+            --exclude='.github/workflows' \
+            fazmo27/ fomo27/
+
+      - name: Commit and push to fomo27
+        working-directory: fomo27
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to sync."
+            exit 0
+          fi
+          git commit -m "Sync updates from Fazmo27 (${GITHUB_SHA::7})"
+          git push
