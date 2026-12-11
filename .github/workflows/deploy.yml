@@ -28,9 +28,17 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: Create Cloudflare Pages Project
+        uses: cloudflare/wrangler-action@v4
+        continue-on-error: true
+        with:
+          apiToken: ${{ secrets.CF_TOKEN }}
+          accountId: ${{ secrets.CF_ACCT }}
+          command: "pages project create fomo27 --production-branch=main"
+
       - name: Deploy to Cloudflare Pages
         uses: cloudflare/wrangler-action@v4
         with:
           apiToken: ${{ secrets.CF_TOKEN }}
           accountId: ${{ secrets.CF_ACCT }}
-          command: "pages deploy ./dist --project-name=your-project-name"
+          command: "pages deploy ./dist --project-name=fomo27 --commit-dirty=true"
