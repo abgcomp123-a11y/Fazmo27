@@ -159,13 +159,13 @@ export function normalizeSignatureBoxProgress(
       cleanIds.push(id);
     }
   });
-  return {
+  const out: SignatureBoxProgress = {
     claimedSlotIds: cleanIds,
-    lastClaimedAt:
-      typeof raw.lastClaimedAt === 'number' && Number.isFinite(raw.lastClaimedAt)
-        ? raw.lastClaimedAt
-        : undefined,
   };
+  if (typeof raw.lastClaimedAt === 'number' && Number.isFinite(raw.lastClaimedAt)) {
+    out.lastClaimedAt = raw.lastClaimedAt;
+  }
+  return out;
 }
 
 export function getNextSignatureDraftCost(claimedCount: number): number | null {

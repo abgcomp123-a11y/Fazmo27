@@ -164,16 +164,20 @@ export function clearActiveMatchFromStorage(): void {
 export interface OnlineRoomRecord {
   roomId: string;
   mode: 'quick' | 'friend';
-  status: 'waiting' | 'playing' | 'active' | 'finished';
+  isQuickMatch?: boolean;
+  status: 'waiting' | 'matched' | 'playing' | 'active' | 'finished' | 'abandoned';
   createdAt: number;
+  lastHeartbeat?: number;
   host?: string;
   hostOvr?: number;
+  homeUser?: string;
   homeUsername: string;
   homeOvr: number;
   homeLineup: MatchPlayerSpec[];
   homeConnected: boolean;
   guest?: string;
   guestOvr?: number;
+  awayUser?: string;
   awayUsername?: string;
   awayOvr?: number;
   awayLineup?: MatchPlayerSpec[];
@@ -220,6 +224,24 @@ async function hashPassword(username: string, password: string): Promise<string>
     h2 = Math.imul(h2, 0x85ebca6b);
   }
   return `${(h1 >>> 0).toString(16).padStart(8, '0')}${(h2 >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+function sanitizeForRtdb<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => sanitizeForRtdb(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    Object.entries(value as Record<string, unknown>).forEach(([key, val]) => {
+      if (val !== undefined) {
+        out[key] = sanitizeForRtdb(val);
+      }
+    });
+    return out as T;
+  }
+  return value;
 }
 
 function toArray<T>(raw: unknown): T[] {
@@ -657,7 +679,7 @@ export async function createCloudAccount(
       updatedAt: now,
     };
 
-    await set(userRef, record);
+    await set(userRef, sanitizeForRtdb(record));
     return {
       ok: true,
       profile: {
@@ -738,46 +760,49 @@ export async function syncUserProfileToCloud(
   try {
     const cleanInv = serializeInventoryForCloud(data.inventory);
     const lineupPlaystyleLevels = buildLineupPlaystyleMap(data.startingXI, cleanInv);
-    await update(ref(db, `users/${check.clean}`), {
-      ovr: data.ovr,
-      coins: data.coins,
-      gems: data.gems,
-      shards: data.shards,
-      rankUpPoints: data.rankUpPoints,
-      playstylePoints: data.playstylePoints,
-      vouchers: data.vouchers,
-      lastDailyRewardDate: data.lastDailyRewardDate || '',
-      inventory: cleanInv,
-      startingXI: data.startingXI,
-      bench: serializeBench(data.bench),
-      lineupPlaystyleLevels,
-      formation: resolvedFormation,
-      selectedFormation: resolvedFormation,
-      quests: data.quests,
-      divisionRank: data.divisionRank,
-      h2hStars: data.h2hStars,
-      vsaStars: data.vsaStars,
-      totalStars: data.totalStars ?? ((data.h2hStars ?? 0) + (data.vsaStars ?? 0)),
-      highestH2hTierIndex: data.highestH2hTierIndex,
-      highestVsaTierIndex: data.highestVsaTierIndex,
-      h2hWinStreak: data.h2hWinStreak,
-      vsaWinStreak: data.vsaWinStreak,
-      draftPity: data.draftPity,
-      poolACounter: data.poolACounter ?? data.draftPity.poolACounter ?? 70,
-      poolBCounter: data.poolBCounter ?? data.draftPity.poolBCounter ?? 10,
-      claimedSignings: data.claimedSignings,
-      fomoPoints: data.fomoPoints ?? 0,
-      claimedFpMilestones: data.claimedFpMilestones ?? [],
-      ownedBadges: data.ownedBadges ?? [],
-      equippedBadgeId: data.equippedBadgeId ?? null,
-      dailyLoginStreak: data.dailyLoginStreak ?? 0,
-      christmasProgress: data.christmasProgress ?? createEmptyChristmasProgress(),
-      christmasGiftClaimCount: data.christmasGiftClaimCount ?? 0,
-      signatureBoxProgress: data.signatureBoxProgress
-        ? normalizeSignatureBoxProgress(data.signatureBoxProgress)
-        : createEmptySignatureBoxProgress(),
-      updatedAt: Date.now(),
-    });
+    await update(
+      ref(db, `users/${check.clean}`),
+      sanitizeForRtdb({
+        ovr: data.ovr,
+        coins: data.coins,
+        gems: data.gems,
+        shards: data.shards,
+        rankUpPoints: data.rankUpPoints,
+        playstylePoints: data.playstylePoints,
+        vouchers: data.vouchers,
+        lastDailyRewardDate: data.lastDailyRewardDate || '',
+        inventory: cleanInv,
+        startingXI: data.startingXI,
+        bench: serializeBench(data.bench),
+        lineupPlaystyleLevels,
+        formation: resolvedFormation,
+        selectedFormation: resolvedFormation,
+        quests: data.quests,
+        divisionRank: data.divisionRank,
+        h2hStars: data.h2hStars,
+        vsaStars: data.vsaStars,
+        totalStars: data.totalStars ?? ((data.h2hStars ?? 0) + (data.vsaStars ?? 0)),
+        highestH2hTierIndex: data.highestH2hTierIndex,
+        highestVsaTierIndex: data.highestVsaTierIndex,
+        h2hWinStreak: data.h2hWinStreak,
+        vsaWinStreak: data.vsaWinStreak,
+        draftPity: data.draftPity,
+        poolACounter: data.poolACounter ?? data.draftPity.poolACounter ?? 70,
+        poolBCounter: data.poolBCounter ?? data.draftPity.poolBCounter ?? 10,
+        claimedSignings: data.claimedSignings,
+        fomoPoints: data.fomoPoints ?? 0,
+        claimedFpMilestones: data.claimedFpMilestones ?? [],
+        ownedBadges: data.ownedBadges ?? [],
+        equippedBadgeId: data.equippedBadgeId ?? null,
+        dailyLoginStreak: data.dailyLoginStreak ?? 0,
+        christmasProgress: data.christmasProgress ?? createEmptyChristmasProgress(),
+        christmasGiftClaimCount: data.christmasGiftClaimCount ?? 0,
+        signatureBoxProgress: data.signatureBoxProgress
+          ? normalizeSignatureBoxProgress(data.signatureBoxProgress)
+          : createEmptySignatureBoxProgress(),
+        updatedAt: Date.now(),
+      })
+    );
   } catch {
     // Best-effort auto-sync; localStorage cache retains latest state
   }
@@ -800,6 +825,7 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, message: string):
 }
 
 const STALE_ROOM_MAX_AGE_MS = 10 * 60 * 1000;
+export const QUICK_MATCH_HEARTBEAT_STALE_MS = 15 * 1000;
 
 export async function cleanupStaleMatches(): Promise<void> {
   try {
@@ -824,10 +850,16 @@ export async function cleanupStaleMatches(): Promise<void> {
           return;
         }
         const createdAt = typeof room.createdAt === 'number' ? room.createdAt : 0;
+        const lastHeartbeat = typeof room.lastHeartbeat === 'number' ? room.lastHeartbeat : createdAt;
         const isTooOld = now - createdAt > STALE_ROOM_MAX_AGE_MS;
-        const isFinished = room.status === 'finished';
+        const isFinishedOrAbandoned = room.status === 'finished' || room.status === 'abandoned';
         const isAbandonedHost = room.homeConnected === false && !room.awayConnected;
-        if (isTooOld || isFinished || isAbandonedHost) {
+        const isQuickWaiting =
+          room.status === 'waiting' && (room.isQuickMatch === true || room.mode === 'quick');
+        const isDeadQuickWaiting =
+          isQuickWaiting && (now - lastHeartbeat >= QUICK_MATCH_HEARTBEAT_STALE_MS || room.homeConnected !== true);
+
+        if (isTooOld || isFinishedOrAbandoned || isAbandonedHost || isDeadQuickWaiting) {
           removals.push(remove(ref(db, `${basePath}/${roomKey}`)).catch(() => undefined));
         }
       });
@@ -841,6 +873,77 @@ export async function cleanupStaleMatches(): Promise<void> {
     }
   } catch {
     // Best-effort stale cleanup; never block lobby or matchmaking flow
+  }
+}
+
+async function allocateFourDigitCode(
+  basePath: 'matches' | 'vsa_matches',
+  now: number
+): Promise<string> {
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const candidate = String(Math.floor(1000 + Math.random() * 9000));
+    const snap = await withTimeout(
+      get(ref(db, `${basePath}/${candidate}`)),
+      7000,
+      'Firebase is unreachable. Please check your connection and try again.'
+    );
+    if (!snap.exists()) {
+      return candidate;
+    }
+    const existing = snap.val() as {
+      status?: string;
+      isQuickMatch?: boolean;
+      mode?: string;
+      homeConnected?: boolean;
+      createdAt?: number;
+      lastHeartbeat?: number;
+    } | null;
+    if (!existing) {
+      return candidate;
+    }
+    const lastHb = typeof existing.lastHeartbeat === 'number' ? existing.lastHeartbeat : existing.createdAt || 0;
+    const isDeadQuick =
+      existing.status === 'waiting' &&
+      (existing.isQuickMatch === true || existing.mode === 'quick') &&
+      (now - lastHb >= QUICK_MATCH_HEARTBEAT_STALE_MS || existing.homeConnected !== true);
+    const isStaleGeneral =
+      !existing.homeConnected ||
+      existing.status === 'finished' ||
+      existing.status === 'abandoned' ||
+      now - (existing.createdAt || 0) > STALE_ROOM_MAX_AGE_MS;
+    if (isDeadQuick || isStaleGeneral) {
+      return candidate;
+    }
+  }
+  return '';
+}
+
+export async function updateQuickMatchHeartbeat(
+  roomId: string,
+  basePath: 'matches' | 'vsa_matches'
+): Promise<void> {
+  const cleanId = roomId.trim();
+  if (!cleanId) return;
+  try {
+    await update(ref(db, `${basePath}/${cleanId}`), {
+      lastHeartbeat: Date.now(),
+      homeConnected: true,
+    });
+  } catch {
+    // Best-effort heartbeat tick
+  }
+}
+
+export async function cancelRoomDisconnectRemove(
+  roomId: string,
+  basePath: 'matches' | 'vsa_matches'
+): Promise<void> {
+  const cleanId = roomId.trim();
+  if (!cleanId) return;
+  try {
+    await onDisconnect(ref(db, `${basePath}/${cleanId}`)).cancel();
+  } catch {
+    // Best-effort cancel
   }
 }
 
@@ -975,23 +1078,30 @@ export async function findOrCreateQuickMatch(
 > {
   try {
     await cleanupStaleMatches();
-    const matchesSnap = await get(ref(db, 'matches'));
+    const matchesSnap = await withTimeout(
+      get(ref(db, 'matches')),
+      7000,
+      'Firebase is unreachable. Please check your connection and try again.'
+    );
     const now = Date.now();
     const candidates: OnlineRoomRecord[] = [];
 
     if (matchesSnap.exists()) {
       const all = matchesSnap.val() as Record<string, OnlineRoomRecord>;
-      Object.values(all).forEach((room) => {
+      Object.entries(all).forEach(([roomKey, room]) => {
+        if (!room) return;
+        const hostName = room.homeUser || room.homeUsername || room.host;
+        const awayName = room.awayUser || room.awayUsername || room.guest;
+        const lastHb = typeof room.lastHeartbeat === 'number' ? room.lastHeartbeat : 0;
         if (
-          room &&
-          room.mode === 'quick' &&
           room.status === 'waiting' &&
+          room.isQuickMatch === true &&
           room.homeConnected === true &&
-          !room.awayUsername &&
-          room.homeUsername !== username &&
-          now - (room.createdAt || 0) < 120000
+          !awayName &&
+          hostName !== username &&
+          now - lastHb < QUICK_MATCH_HEARTBEAT_STALE_MS
         ) {
-          candidates.push(room);
+          candidates.push({ ...room, roomId: room.roomId || roomKey });
         }
       });
     }
@@ -1001,12 +1111,26 @@ export async function findOrCreateQuickMatch(
 
     for (const candidate of candidates) {
       const tx = await runTransaction(ref(db, `matches/${candidate.roomId}`), (current: OnlineRoomRecord | null) => {
-        if (!current || current.status !== 'waiting' || current.awayUsername || !current.homeConnected) {
+        if (!current) return;
+        const currentHost = current.homeUser || current.homeUsername || current.host;
+        const currentAway = current.awayUser || current.awayUsername || current.guest;
+        const currentHb = typeof current.lastHeartbeat === 'number' ? current.lastHeartbeat : 0;
+        if (
+          current.status !== 'waiting' ||
+          current.isQuickMatch !== true ||
+          current.homeConnected !== true ||
+          Boolean(currentAway) ||
+          currentHost === username ||
+          Date.now() - currentHb >= QUICK_MATCH_HEARTBEAT_STALE_MS
+        ) {
           return;
         }
         return {
           ...current,
-          status: 'active',
+          status: 'matched' as const,
+          guest: username,
+          guestOvr: ovr,
+          awayUser: username,
           awayUsername: username,
           awayOvr: ovr,
           awayLineup: lineup,
@@ -1014,26 +1138,40 @@ export async function findOrCreateQuickMatch(
         };
       });
       if (tx.committed && tx.snapshot.exists()) {
+        const claimed = tx.snapshot.val() as OnlineRoomRecord;
         await onDisconnect(ref(db, `matches/${candidate.roomId}/awayConnected`)).set(false);
-        return { ok: true, role: 'guest', room: tx.snapshot.val() as OnlineRoomRecord };
+        return { ok: true, role: 'guest', room: { ...claimed, roomId: claimed.roomId || candidate.roomId } };
       }
     }
 
-    // No suitable opponent waiting: create a new quick-match waiting room
-    const roomId = `qm_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    // No live waiting room found: allocate a 4-digit waiting room with heartbeat + onDisconnect cleanup
+    const roomId = await allocateFourDigitCode('matches', now);
+    if (!roomId) {
+      return { ok: false, error: 'Could not allocate a 4-digit Quick Match room. Please try again.' };
+    }
+    const roomRef = ref(db, `matches/${roomId}`);
     const roomData: OnlineRoomRecord = {
       roomId,
       mode: 'quick',
+      isQuickMatch: true,
       status: 'waiting',
       createdAt: now,
+      lastHeartbeat: now,
+      host: username,
+      hostOvr: ovr,
+      homeUser: username,
       homeUsername: username,
       homeOvr: ovr,
       homeLineup: lineup,
       homeConnected: true,
       awayConnected: false,
     };
-    await set(ref(db, `matches/${roomId}`), roomData);
-    await onDisconnect(ref(db, `matches/${roomId}/homeConnected`)).set(false);
+    await withTimeout(
+      set(roomRef, roomData),
+      7000,
+      'Firebase is unreachable. Unable to create Quick Match room.'
+    );
+    await onDisconnect(roomRef).remove();
     return { ok: true, role: 'host', roomId };
   } catch (err) {
     return {
@@ -1152,7 +1290,9 @@ export function subscribeGuestInput(
 
 export async function wipeMatchRoom(roomId: string): Promise<void> {
   try {
-    await remove(ref(db, `matches/${roomId}`));
+    const roomRef = ref(db, `matches/${roomId}`);
+    await onDisconnect(roomRef).cancel().catch(() => undefined);
+    await remove(roomRef);
   } catch {
     // Ignore cleanup errors if room already removed
   }
@@ -1296,17 +1436,20 @@ export async function findOrCreateQuickVsaMatch(
 
     if (vsaSnap.exists()) {
       const all = vsaSnap.val() as Record<string, OnlineVsaRoomRecord>;
-      Object.values(all).forEach((room) => {
+      Object.entries(all).forEach(([roomKey, room]) => {
+        if (!room) return;
+        const hostName = room.homeUser || room.homeUsername || room.host;
+        const awayName = room.awayUser || room.awayUsername || room.guest;
+        const lastHb = typeof room.lastHeartbeat === 'number' ? room.lastHeartbeat : 0;
         if (
-          room &&
-          room.mode === 'quick' &&
           room.status === 'waiting' &&
+          room.isQuickMatch === true &&
           room.homeConnected === true &&
-          !room.awayUsername &&
-          room.homeUsername !== username &&
-          now - (room.createdAt || 0) < 120000
+          !awayName &&
+          hostName !== username &&
+          now - lastHb < QUICK_MATCH_HEARTBEAT_STALE_MS
         ) {
-          candidates.push(room);
+          candidates.push({ ...room, roomId: room.roomId || roomKey });
         }
       });
     }
@@ -1317,14 +1460,26 @@ export async function findOrCreateQuickVsaMatch(
       const tx = await runTransaction(
         ref(db, `vsa_matches/${candidate.roomId}`),
         (current: OnlineVsaRoomRecord | null) => {
-          if (!current || current.status !== 'waiting' || current.awayUsername || !current.homeConnected) {
+          if (!current) return;
+          const currentHost = current.homeUser || current.homeUsername || current.host;
+          const currentAway = current.awayUser || current.awayUsername || current.guest;
+          const currentHb = typeof current.lastHeartbeat === 'number' ? current.lastHeartbeat : 0;
+          if (
+            current.status !== 'waiting' ||
+            current.isQuickMatch !== true ||
+            current.homeConnected !== true ||
+            Boolean(currentAway) ||
+            currentHost === username ||
+            Date.now() - currentHb >= QUICK_MATCH_HEARTBEAT_STALE_MS
+          ) {
             return;
           }
           return {
             ...current,
-            status: 'playing',
+            status: 'matched' as const,
             guest: username,
             guestOvr: ovr,
+            awayUser: username,
             awayUsername: username,
             awayOvr: ovr,
             awayConnected: true,
@@ -1332,18 +1487,25 @@ export async function findOrCreateQuickVsaMatch(
         }
       );
       if (tx.committed && tx.snapshot.exists()) {
+        const claimed = tx.snapshot.val() as OnlineVsaRoomRecord;
         await onDisconnect(ref(db, `vsa_matches/${candidate.roomId}/awayConnected`)).set(false);
-        return { ok: true, role: 'guest', room: tx.snapshot.val() as OnlineVsaRoomRecord };
+        return { ok: true, role: 'guest', room: { ...claimed, roomId: claimed.roomId || candidate.roomId } };
       }
     }
 
-    const roomId = `vsa_${now.toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+    const roomId = await allocateFourDigitCode('vsa_matches', now);
+    if (!roomId) {
+      return { ok: false, error: 'Could not allocate a 4-digit VSA Quick Match room. Please try again.' };
+    }
+    const roomRef = ref(db, `vsa_matches/${roomId}`);
     const roomData: OnlineVsaRoomRecord = {
       roomId,
       mode: 'quick',
+      isQuickMatch: true,
       status: 'waiting',
       host: username,
       hostOvr: ovr,
+      homeUser: username,
       homeUsername: username,
       homeOvr: ovr,
       homeConnected: true,
@@ -1354,9 +1516,14 @@ export async function findOrCreateQuickVsaMatch(
       awayFinished: false,
       lastEvent: null,
       createdAt: now,
+      lastHeartbeat: now,
     };
-    await set(ref(db, `vsa_matches/${roomId}`), roomData);
-    await onDisconnect(ref(db, `vsa_matches/${roomId}/homeConnected`)).set(false);
+    await withTimeout(
+      set(roomRef, roomData),
+      7000,
+      'Firebase is unreachable. Unable to create VSA Quick Match room.'
+    );
+    await onDisconnect(roomRef).remove();
     return { ok: true, role: 'host', roomId };
   } catch (err) {
     return {
@@ -1444,7 +1611,9 @@ export async function updateVsaProgress(
 
 export async function wipeVsaRoom(roomId: string): Promise<void> {
   try {
-    await remove(ref(db, `vsa_matches/${roomId}`));
+    const roomRef = ref(db, `vsa_matches/${roomId}`);
+    await onDisconnect(roomRef).cancel().catch(() => undefined);
+    await remove(roomRef);
   } catch {
     // Ignore cleanup errors if room already removed
   }

@@ -1016,8 +1016,8 @@ export default function App() {
   ): OnlineMatchConfig => {
     const oppUsername =
       role === 'host'
-        ? room.guest || room.awayUsername || 'Opponent'
-        : room.host || room.homeUsername || 'Opponent';
+        ? room.guest || room.awayUsername || room.awayUser || 'Opponent'
+        : room.host || room.homeUsername || room.homeUser || 'Opponent';
     const oppOvr =
       role === 'host'
         ? room.guestOvr || room.awayOvr || 120
@@ -1059,21 +1059,28 @@ export default function App() {
     if (savedActiveMatch) {
       void fetchMatchRoom(savedActiveMatch.roomId).then(async (room) => {
         if (cancelled) return;
-        const isEnded = !room || room.status === 'finished' || room.state?.matchPhase === 'ENDED';
+        const isEnded =
+          !room ||
+          room.status === 'finished' ||
+          room.status === 'abandoned' ||
+          room.state?.matchPhase === 'ENDED';
         if (isEnded) {
           clearActiveMatchFromStorage();
           setRejoinRoom(null);
           return;
         }
         const expectedUser =
-          savedActiveMatch.role === 'host' ? room.homeUsername : room.awayUsername || room.guest;
+          savedActiveMatch.role === 'host'
+            ? room.homeUsername || room.homeUser || room.host
+            : room.awayUsername || room.awayUser || room.guest;
         if (expectedUser && expectedUser !== initialUser) {
           return;
         }
         const matchStarted =
+          room.status === 'matched' ||
           room.status === 'playing' ||
           room.status === 'active' ||
-          Boolean(room.awayUsername || room.guest || room.state);
+          Boolean(room.awayUsername || room.awayUser || room.guest || room.state);
         if (!matchStarted) {
           return;
         }
@@ -1104,15 +1111,21 @@ export default function App() {
     }
 
     const unsub = subscribeMatchRoom(saved.roomId, (room) => {
-      if (!room || room.status === 'finished' || room.state?.matchPhase === 'ENDED') {
+      if (
+        !room ||
+        room.status === 'finished' ||
+        room.status === 'abandoned' ||
+        room.state?.matchPhase === 'ENDED'
+      ) {
         clearActiveMatchFromStorage();
         setRejoinRoom(null);
         return;
       }
       const matchStarted =
+        room.status === 'matched' ||
         room.status === 'playing' ||
         room.status === 'active' ||
-        Boolean(room.awayUsername || room.guest || room.state);
+        Boolean(room.awayUsername || room.awayUser || room.guest || room.state);
       if (matchStarted) {
         setRejoinRoom(room);
         setRejoinRole(saved.role);
@@ -2675,8 +2688,8 @@ export default function App() {
                     role: rejoinRole,
                     opponentName:
                       rejoinRole === 'host'
-                        ? rejoinRoom.guest || rejoinRoom.awayUsername || 'Opponent'
-                        : rejoinRoom.host || rejoinRoom.homeUsername || 'Opponent',
+                        ? rejoinRoom.guest || rejoinRoom.awayUsername || rejoinRoom.awayUser || 'Opponent'
+                        : rejoinRoom.host || rejoinRoom.homeUsername || rejoinRoom.homeUser || 'Opponent',
                     score: rejoinRoom.state?.score || { home: 0, away: 0 },
                     clock: rejoinRoom.state?.clock || 0,
                   } as HomeRejoinBannerInfo)
@@ -2687,7 +2700,12 @@ export default function App() {
               if (!rejoinRoom || !currentUsername) return;
               setRejoinBusy(true);
               const latest = await fetchMatchRoom(rejoinRoom.roomId);
-              if (!latest || latest.status === 'finished' || latest.state?.matchPhase === 'ENDED') {
+              if (
+                !latest ||
+                latest.status === 'finished' ||
+                latest.status === 'abandoned' ||
+                latest.state?.matchPhase === 'ENDED'
+              ) {
                 clearActiveMatchFromStorage();
                 setRejoinRoom(null);
                 setRejoinBusy(false);
@@ -2699,8 +2717,8 @@ export default function App() {
                 role: rejoinRole,
                 opponentName:
                   rejoinRole === 'host'
-                    ? latest.guest || latest.awayUsername || 'Opponent'
-                    : latest.host || latest.homeUsername || 'Opponent',
+                    ? latest.guest || latest.awayUsername || latest.awayUser || 'Opponent'
+                    : latest.host || latest.homeUsername || latest.homeUser || 'Opponent',
               });
               setRejoinBusy(false);
               setLastMatchRewardSummary(null);

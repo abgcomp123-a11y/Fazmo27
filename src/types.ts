@@ -349,13 +349,16 @@ export function getVsaChanceOdds(myOvr: number, oppOvr: number): VsaChanceOdds {
 export interface OnlineVsaRoomRecord {
   roomId: string;
   mode: 'quick' | 'friend';
-  status: 'waiting' | 'playing' | 'finished';
+  isQuickMatch?: boolean;
+  status: 'waiting' | 'matched' | 'playing' | 'finished' | 'abandoned';
   host: string;
   hostOvr: number;
   guest?: string;
   guestOvr?: number;
+  homeUser?: string;
   homeUsername: string;
   homeOvr: number;
+  awayUser?: string;
   awayUsername?: string;
   awayOvr?: number;
   homeConnected: boolean;
@@ -371,6 +374,7 @@ export interface OnlineVsaRoomRecord {
     ts: number;
   } | null;
   createdAt: number;
+  lastHeartbeat?: number;
 }
 
 export interface VsaOnlineConfig {

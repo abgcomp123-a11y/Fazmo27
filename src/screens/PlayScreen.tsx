@@ -11,6 +11,7 @@ import { ALL_PLAYERS_CATALOG } from '../data/players';
 import { TeamOvrBreakdown, resolveSquadLineup } from '../utils/teamOvr';
 import { formatChristmasExpiryBadge, getDailyChristmasSchedule } from '../utils/christmasEvent';
 import {
+  cancelRoomDisconnectRemove,
   cleanupStaleMatches,
   clearActiveMatchFromStorage,
   createFriendMatchRoom,
@@ -22,6 +23,7 @@ import {
   saveActiveMatchToStorage,
   subscribeMatchRoom,
   subscribeVsaRoom,
+  updateQuickMatchHeartbeat,
   wipeMatchRoom,
   wipeVsaRoom,
 } from '../services/firebaseService';
@@ -122,10 +124,12 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
   const [vsaCopiedCode, setVsaCopiedCode] = useState(false);
 
   const launchedRef = useRef(false);
+  const quickCancelledRef = useRef(false);
   const waitingRoomRef = useRef<string | null>(null);
   waitingRoomRef.current = waitingRoomId;
 
   const vsaLaunchedRef = useRef(false);
+  const vsaQuickCancelledRef = useRef(false);
   const vsaWaitingRoomRef = useRef<string | null>(null);
   vsaWaitingRoomRef.current = vsaWaitingRoomId;
 
@@ -143,15 +147,40 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
     };
   }, []);
 
-  // Listen to waiting room until Guest joins and sets status === 'playing' (or 'active')
+  // 3-second heartbeat while waiting in H2H Quick Match
+  useEffect(() => {
+    if (!waitingRoomId || h2hPanel !== 'quick') return;
+    void updateQuickMatchHeartbeat(waitingRoomId, 'matches');
+    const timer = window.setInterval(() => {
+      if (!launchedRef.current) {
+        void updateQuickMatchHeartbeat(waitingRoomId, 'matches');
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [waitingRoomId, h2hPanel]);
+
+  // 3-second heartbeat while waiting in VSA Quick Match
+  useEffect(() => {
+    if (!vsaWaitingRoomId || vsaPanel !== 'quick') return;
+    void updateQuickMatchHeartbeat(vsaWaitingRoomId, 'vsa_matches');
+    const timer = window.setInterval(() => {
+      if (!vsaLaunchedRef.current) {
+        void updateQuickMatchHeartbeat(vsaWaitingRoomId, 'vsa_matches');
+      }
+    }, 3000);
+    return () => window.clearInterval(timer);
+  }, [vsaWaitingRoomId, vsaPanel]);
+
+  // Listen to waiting room until Guest claims it (status === 'matched' | 'playing' | 'active')
   useEffect(() => {
     if (!waitingRoomId || !currentUsername) return;
     const unsub = subscribeMatchRoom(
       waitingRoomId,
       (room) => {
         if (!room) return;
-        const guestName = room.guest || room.awayUsername;
-        const isReadyStatus = room.status === 'playing' || room.status === 'active';
+        const guestName = room.guest || room.awayUsername || room.awayUser;
+        const isReadyStatus =
+          room.status === 'matched' || room.status === 'playing' || room.status === 'active';
         if (isReadyStatus && guestName && !launchedRef.current) {
           const fallbackOppLineup = resolveSquadLineup(squad, userInventory, ALL_PLAYERS_CATALOG);
           const oppLineup =
@@ -159,6 +188,7 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
               ? room.awayLineup
               : fallbackOppLineup;
           const resolvedRoomId = room.roomId || waitingRoomId;
+          void cancelRoomDisconnectRemove(resolvedRoomId, 'matches');
           saveActiveMatchToStorage({
             roomId: resolvedRoomId,
             role: 'host',
@@ -185,18 +215,20 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
     return () => unsub();
   }, [waitingRoomId, currentUsername, squad, userInventory, onStartMatch]);
 
-  // Listen to VSA waiting room until Guest joins and sets status === 'playing'
+  // Listen to VSA waiting room until Guest claims it (status === 'matched' | 'playing')
   useEffect(() => {
     if (!vsaWaitingRoomId || !currentUsername) return;
     const unsub = subscribeVsaRoom(
       vsaWaitingRoomId,
       (room) => {
         if (!room) return;
-        const guestName = room.guest || room.awayUsername;
-        if (room.status === 'playing' && guestName && !vsaLaunchedRef.current) {
+        const guestName = room.guest || room.awayUsername || room.awayUser;
+        const isReadyStatus = room.status === 'matched' || room.status === 'playing';
+        if (isReadyStatus && guestName && !vsaLaunchedRef.current) {
+          const resolvedRoomId = room.roomId || vsaWaitingRoomId;
+          void cancelRoomDisconnectRemove(resolvedRoomId, 'vsa_matches');
           vsaLaunchedRef.current = true;
           unsub();
-          const resolvedRoomId = room.roomId || vsaWaitingRoomId;
           setVsaWaitingRoomId(null);
           setVsaPanel('none');
           onStartMatch('vs_attack', undefined, {
@@ -216,6 +248,7 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
   }, [vsaWaitingRoomId, currentUsername, onStartMatch]);
 
   const cancelWaiting = async () => {
+    quickCancelledRef.current = true;
     const rid = waitingRoomRef.current;
     setWaitingRoomId(null);
     setH2hPanel('none');
@@ -228,6 +261,7 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
   };
 
   const cancelVsaWaiting = async () => {
+    vsaQuickCancelledRef.current = true;
     const rid = vsaWaitingRoomRef.current;
     setVsaWaitingRoomId(null);
     setVsaPanel('none');
@@ -247,9 +281,17 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
     setVsaBusy(true);
     setVsaPanel('quick');
     vsaLaunchedRef.current = false;
+    vsaQuickCancelledRef.current = false;
 
     const res = await findOrCreateQuickVsaMatch(currentUsername, teamOvr);
     setVsaBusy(false);
+
+    if (vsaQuickCancelledRef.current) {
+      if (res.ok && res.role === 'host') {
+        void wipeVsaRoom(res.roomId);
+      }
+      return;
+    }
 
     if (!res.ok) {
       setVsaStatusError(res.error);
@@ -263,7 +305,7 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
         roomId: res.room.roomId,
         role: 'guest',
         localUsername: currentUsername,
-        opponentUsername: res.room.homeUsername || res.room.host,
+        opponentUsername: res.room.homeUser || res.room.homeUsername || res.room.host || 'Opponent',
         opponentOvr: res.room.homeOvr || res.room.hostOvr || 120,
       });
     } else {
@@ -342,10 +384,18 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
     setBusy(true);
     setH2hPanel('quick');
     launchedRef.current = false;
+    quickCancelledRef.current = false;
 
     const myLineup = resolveSquadLineup(squad, userInventory, ALL_PLAYERS_CATALOG);
     const res = await findOrCreateQuickMatch(currentUsername, teamOvr, myLineup);
     setBusy(false);
+
+    if (quickCancelledRef.current) {
+      if (res.ok && res.role === 'host') {
+        void wipeMatchRoom(res.roomId);
+      }
+      return;
+    }
 
     if (!res.ok) {
       setStatusError(res.error);
@@ -353,10 +403,11 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
     }
 
     if (res.role === 'guest') {
+      const hostName = res.room.homeUser || res.room.homeUsername || res.room.host || 'Opponent';
       saveActiveMatchToStorage({
         roomId: res.room.roomId,
         role: 'guest',
-        opponentName: res.room.homeUsername,
+        opponentName: hostName,
       });
       launchedRef.current = true;
       setH2hPanel('none');
@@ -364,16 +415,11 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
         roomId: res.room.roomId,
         role: 'guest',
         localUsername: currentUsername,
-        opponentUsername: res.room.homeUsername,
-        opponentOvr: res.room.homeOvr || 120,
+        opponentUsername: hostName,
+        opponentOvr: res.room.homeOvr || res.room.hostOvr || 120,
         opponentLineup: res.room.homeLineup,
       });
     } else {
-      saveActiveMatchToStorage({
-        roomId: res.roomId,
-        role: 'host',
-        opponentName: 'Opponent',
-      });
       setWaitingLabel('Searching for Online Opponent (Quick Match)...');
       setWaitingRoomId(res.roomId);
     }
@@ -1061,9 +1107,9 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
                 <button
                   type="button"
                   onClick={cancelWaiting}
-                  className="mt-4 w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-black uppercase tracking-wider"
+                  className="mt-4 w-full py-2.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-400/40 text-red-300 text-xs font-black uppercase tracking-wider"
                 >
-                  Close
+                  Cancel Search
                 </button>
               </div>
             ) : (
@@ -1203,9 +1249,9 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
                 <button
                   type="button"
                   onClick={cancelVsaWaiting}
-                  className="mt-4 w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-black uppercase tracking-wider"
+                  className="mt-4 w-full py-2.5 rounded-xl bg-red-500/15 hover:bg-red-500/25 border border-red-400/40 text-red-300 text-xs font-black uppercase tracking-wider"
                 >
-                  Close
+                  Cancel Search
                 </button>
               </div>
             ) : (
