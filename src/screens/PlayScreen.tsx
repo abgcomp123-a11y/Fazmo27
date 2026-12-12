@@ -20,6 +20,8 @@ import {
   findOrCreateQuickVsaMatch,
   joinFriendMatchRoom,
   joinFriendVsaRoom,
+  pollAndClaimOlderQuickMatch,
+  pollAndClaimOlderQuickVsaMatch,
   saveActiveMatchToStorage,
   subscribeMatchRoom,
   subscribeVsaRoom,
@@ -147,29 +149,87 @@ export const PlayScreen: React.FC<PlayScreenProps> = ({
     };
   }, []);
 
-  // 3-second heartbeat while waiting in H2H Quick Match
+  // 3-second heartbeat + simultaneous-search tie-breaker while waiting in H2H Quick Match
   useEffect(() => {
-    if (!waitingRoomId || h2hPanel !== 'quick') return;
+    if (!waitingRoomId || h2hPanel !== 'quick' || !currentUsername) return;
+    let active = true;
     void updateQuickMatchHeartbeat(waitingRoomId, 'matches');
-    const timer = window.setInterval(() => {
+    const hbTimer = window.setInterval(() => {
       if (!launchedRef.current) {
         void updateQuickMatchHeartbeat(waitingRoomId, 'matches');
       }
     }, 3000);
-    return () => window.clearInterval(timer);
-  }, [waitingRoomId, h2hPanel]);
+    const pollTimer = window.setInterval(() => {
+      if (!active || launchedRef.current || quickCancelledRef.current) return;
+      const myLineup = resolveSquadLineup(squad, userInventory, ALL_PLAYERS_CATALOG);
+      void pollAndClaimOlderQuickMatch(waitingRoomId, currentUsername, teamOvr, myLineup).then((res) => {
+        if (!active || launchedRef.current || quickCancelledRef.current) return;
+        if (res.matched) {
+          const hostName = res.room.homeUser || res.room.homeUsername || res.room.host || 'Opponent';
+          saveActiveMatchToStorage({
+            roomId: res.room.roomId,
+            role: 'guest',
+            opponentName: hostName,
+          });
+          launchedRef.current = true;
+          setWaitingRoomId(null);
+          setH2hPanel('none');
+          onStartMatch('h2h', {
+            roomId: res.room.roomId,
+            role: 'guest',
+            localUsername: currentUsername,
+            opponentUsername: hostName,
+            opponentOvr: res.room.homeOvr || res.room.hostOvr || 120,
+            opponentLineup: res.room.homeLineup,
+          });
+        } else if (res.switchedRoomId && res.switchedRoomId !== waitingRoomId) {
+          setWaitingRoomId(res.switchedRoomId);
+        }
+      });
+    }, 2500);
+    return () => {
+      active = false;
+      window.clearInterval(hbTimer);
+      window.clearInterval(pollTimer);
+    };
+  }, [waitingRoomId, h2hPanel, currentUsername, teamOvr, squad, userInventory, onStartMatch]);
 
-  // 3-second heartbeat while waiting in VSA Quick Match
+  // 3-second heartbeat + simultaneous-search tie-breaker while waiting in VSA Quick Match
   useEffect(() => {
-    if (!vsaWaitingRoomId || vsaPanel !== 'quick') return;
+    if (!vsaWaitingRoomId || vsaPanel !== 'quick' || !currentUsername) return;
+    let active = true;
     void updateQuickMatchHeartbeat(vsaWaitingRoomId, 'vsa_matches');
-    const timer = window.setInterval(() => {
+    const hbTimer = window.setInterval(() => {
       if (!vsaLaunchedRef.current) {
         void updateQuickMatchHeartbeat(vsaWaitingRoomId, 'vsa_matches');
       }
     }, 3000);
-    return () => window.clearInterval(timer);
-  }, [vsaWaitingRoomId, vsaPanel]);
+    const pollTimer = window.setInterval(() => {
+      if (!active || vsaLaunchedRef.current || vsaQuickCancelledRef.current) return;
+      void pollAndClaimOlderQuickVsaMatch(vsaWaitingRoomId, currentUsername, teamOvr).then((res) => {
+        if (!active || vsaLaunchedRef.current || vsaQuickCancelledRef.current) return;
+        if (res.matched) {
+          vsaLaunchedRef.current = true;
+          setVsaWaitingRoomId(null);
+          setVsaPanel('none');
+          onStartMatch('vs_attack', undefined, {
+            roomId: res.room.roomId,
+            role: 'guest',
+            localUsername: currentUsername,
+            opponentUsername: res.room.homeUser || res.room.homeUsername || res.room.host || 'Opponent',
+            opponentOvr: res.room.homeOvr || res.room.hostOvr || 120,
+          });
+        } else if (res.switchedRoomId && res.switchedRoomId !== vsaWaitingRoomId) {
+          setVsaWaitingRoomId(res.switchedRoomId);
+        }
+      });
+    }, 2500);
+    return () => {
+      active = false;
+      window.clearInterval(hbTimer);
+      window.clearInterval(pollTimer);
+    };
+  }, [vsaWaitingRoomId, vsaPanel, currentUsername, teamOvr, onStartMatch]);
 
   // Listen to waiting room until Guest claims it (status === 'matched' | 'playing' | 'active')
   useEffect(() => {

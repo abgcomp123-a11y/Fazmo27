@@ -394,7 +394,7 @@ export function resolveSquadLineup(
           const posPenalty = getOutOfPositionPenalty(p, slot.naturalPos, rank);
           const effectiveSlotOvr = Math.max(1, ranked.ovr - posPenalty);
           const customLevels = inv.playstyleLevels ?? squad.lineupPlaystyleLevels?.[instId];
-          return {
+          const spec: MatchPlayerSpec = {
             role: slot.simRole,
             slotLabel: slot.label,
             name: p.shortName,
@@ -405,17 +405,22 @@ export function resolveSquadLineup(
             hx: slot.hx,
             hz: slot.hz,
             playStyles: getPlayerPlayStyles(p, customLevels),
-            playstyleLevels: customLevels,
             playerId: p.id,
             rarity: p.rarity,
             rank,
-            imageUrl: p.imageUrl,
           };
+          if (customLevels) {
+            spec.playstyleLevels = customLevels;
+          }
+          if (p.imageUrl) {
+            spec.imageUrl = p.imageUrl;
+          }
+          return spec;
         }
       }
     }
     const fb = playersDb.find((item) => item.id === slot.fallbackPlayerId) || playersDb[0];
-    return {
+    const fallbackSpec: MatchPlayerSpec = {
       role: slot.simRole,
       slotLabel: slot.label,
       name: fb.shortName,
@@ -429,8 +434,11 @@ export function resolveSquadLineup(
       playerId: fb.id,
       rarity: fb.rarity,
       rank: 0,
-      imageUrl: fb.imageUrl,
     };
+    if (fb.imageUrl) {
+      fallbackSpec.imageUrl = fb.imageUrl;
+    }
+    return fallbackSpec;
   });
 }
 
